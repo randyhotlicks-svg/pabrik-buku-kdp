@@ -10,9 +10,14 @@ GAYA_FILE = "gaya_visual.txt"
 def tg_api(method, data=None, files=None):
     base_tg = "".join(["https://", "api.", "telegram.org", "/bot"])
     url = f"{base_tg}{TG_TOKEN}/{method}"
+    if data and "parse_mode" in data:
+        del data["parse_mode"]
     if files:
-        return requests.post(url, data=data, files=files).json()
-    return requests.post(url, json=data).json()
+        res = requests.post(url, data=data, files=files).json()
+    else:
+        res = requests.post(url, json=data).json()
+    print(f"TG {method}:", res.get("ok"), res.get("description", ""))
+    return res
 
 def download_tg_file(file_id):
     file_info = tg_api("getFile", {"file_id": file_id})
@@ -27,6 +32,9 @@ def call_gemini(parts, is_json=False):
     if is_json:
         body["generationConfig"] = {"responseMimeType": "application/json"}
     res = requests.post(url, json=body).json()
+    if "candidates" not in res:
+        print("Error Gemini:", res)
+        exit(1)
     return res["candidates"][0]["content"]["parts"][0]["text"]
 
 updates = tg_api("getUpdates")
@@ -83,8 +91,7 @@ if instruksi_ajar:
 
     tg_api("sendMessage", {
         "chat_id": chat_id_aktif,
-        "text": f"🧠 *Bot Selesai Mempelajari {len(kumpulan_media)} File Referensi (PDF/Gambar)!*\n\n*DNA Gaya Visual Tersimpan:*\n_{gaya_tersimpan}_\n\nSekarang ketik `/buatbuku [tema]` untuk mulai membuat buku dengan gaya ini.",
-        "parse_mode": "Markdown"
+        "text": f"🧠 Bot Selesai Mempelajari {len(kumpulan_media)} File Referensi (PDF/Gambar)!\n\nDNA Gaya Visual Tersimpan:\n{gaya_tersimpan}\n\nSekarang ketik /buatbuku [tema] untuk mulai membuat buku dengan gaya ini."
     })
 
 if not perintah_buku:
@@ -93,8 +100,7 @@ if not perintah_buku:
 
 tg_api("sendMessage", {
     "chat_id": chat_id_aktif,
-    "text": f"⏳ Tim 4 Agen AI mulai memproduksi buku KDP tema:\n*{perintah_buku}*\n\nMenggunakan DNA gaya referensi Anda. Tunggu ±2 menit...",
-    "parse_mode": "Markdown"
+    "text": f"⏳ Tim 4 Agen AI mulai memproduksi buku KDP tema:\n{perintah_buku}\n\nMenggunakan DNA gaya referensi Anda. Tunggu ±2 menit..."
 })
 
 prompt_gemini = f"""Kamu adalah tim Pakar SEO Amazon KDP dan Penulis Buku Mewarnai Anak usia 4-8 tahun.
@@ -237,9 +243,9 @@ cc.drawImage(img_paths[5], 4.85*inch, 1.45*inch, width=2.4*inch, height=2.4*inch
 cc.save()
 
 seo = book["seo"]
-pesan_seo = f"✅ *BUKU KDP SELESAI!*\n\n📌 *Title:* {seo['title']}\n📌 *Subtitle:* {seo['subtitle']}\n\n🔑 *7 Backend Keywords:*\n{', '.join(seo['backend_keywords'])}\n\n📂 *Categories:*\n{' | '.join(seo['categories'])}\n\n📝 *HTML Description:*\n`{seo['description_html']}`"
+pesan_seo = f"✅ BUKU KDP SELESAI!\n\n📌 Title: {seo['title']}\n📌 Subtitle: {seo['subtitle']}\n\n🔑 7 Backend Keywords:\n{', '.join(seo['backend_keywords'])}\n\n📂 Categories:\n{' | '.join(seo['categories'])}\n\n📝 HTML Description:\n{seo['description_html']}"
 
-tg_api("sendMessage", {"chat_id": chat_id_aktif, "text": pesan_seo, "parse_mode": "Markdown"})
+tg_api("sendMessage", {"chat_id": chat_id_aktif, "text": pesan_seo})
 with open(interior_pdf, "rb") as f1:
     tg_api("sendDocument", {"chat_id": chat_id_aktif, "caption": "📖 Interior 24 Halaman (8.5 x 8.5 inci)"}, {"document": f1})
 with open(cover_pdf, "rb") as f2:
