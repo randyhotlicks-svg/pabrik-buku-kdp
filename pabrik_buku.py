@@ -7,7 +7,8 @@ GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 TG_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
 
 def tg_api(method, data=None, files=None):
-    url = "https://telegram.org" + TG_TOKEN + "/" + method
+    base_tg = "".join(["https://", "api.", "telegram.org", "/bot"])
+    url = f"{base_tg}{TG_TOKEN}/{method}"
     if files:
         return requests.post(url, data=data, files=files).json()
     res = requests.post(url, json=data)
@@ -66,7 +67,8 @@ Wajib hasilkan output HANYA berupa JSON valid tanpa markdown:
 Pastikan array "pages" berisi TEPAT 11 objek (page_number 1 sampai 11).
 """
 
-gemini_url = "https://googleapis.com" + GEMINI_KEY
+base_gem = "".join(["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-2.5-flash:generateContent?key="])
+gemini_url = f"{base_gem}{GEMINI_KEY}"
 req_body = {
     "contents": [{"parts": [{"text": prompt_gemini}]}],
     "generationConfig": {"responseMimeType": "application/json"}
@@ -83,7 +85,8 @@ cover_style = "cute kawaii children storybook cover illustration, vibrant pastel
 
 def download_img(prompt, filename):
     encoded = urllib.parse.quote(prompt)
-    url = "https://pollinations.ai" + encoded + f"?width=1024&height=1024&seed={seed}&nologo=true&model=flux"
+    base_img = "".join(["https://", "image.", "pollinations.ai", "/prompt/"])
+    url = f"{base_img}{encoded}?width=1024&height=1024&seed={seed}&nologo=true&model=flux"
     img_data = requests.get(url, timeout=60).content
     with open(filename, "wb") as f:
         f.write(img_data)
