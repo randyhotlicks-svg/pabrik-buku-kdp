@@ -1,60 +1,116 @@
-import os, json, time, random, textwrap, urllib.parse, requests
+import os, json, time, random, textwrap, base64, urllib.parse, requests
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from reportlab.lib.colors import white, HexColor
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 TG_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
+GAYA_FILE = "gaya_visual.txt"
 
 def tg_api(method, data=None, files=None):
     base_tg = "".join(["https://", "api.", "telegram.org", "/bot"])
     url = f"{base_tg}{TG_TOKEN}/{method}"
     if files:
         return requests.post(url, data=data, files=files).json()
-    res = requests.post(url, json=data)
-    return res.json()
+    return requests.post(url, json=data).json()
 
-# 1. CEK PERINTAH TERBARU DARI TELEGRAM
-updates = tg_api("getUpdates", {"offset": -1})
+def download_tg_file(file_id):
+    file_info = tg_api("getFile", {"file_id": file_id})
+    file_path = file_info["result"]["file_path"]
+    dl_url = "".join(["https://", "api.", "telegram.org", "/file/bot", TG_TOKEN, "/", file_path])
+    return base64.b64encode(requests.get(dl_url).content).decode("utf-8")
+
+def call_gemini(parts, is_json=False):
+    base_gem = "".join(["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-2.5-flash:generateContent?key="])
+    url = f"{base_gem}{GEMINI_KEY}"
+    body = {"contents": [{"parts": parts}]}
+    if is_json:
+        body["generationConfig"] = {"responseMimeType": "application/json"}
+    res = requests.post(url, json=body).json()
+    return res["candidates"][0]["content"]["parts"][0]["text"]
+
+updates = tg_api("getUpdates")
 if not updates.get("result"):
     print("Tidak ada pesan baru.")
     exit(0)
 
-last_update = updates["result"][-1]
-update_id = last_update["update_id"]
-msg = last_update.get("message", {})
-chat_id = msg.get("chat", {}).get("id")
-text_cmd = msg.get("text", "")
+last_update_id = updates["result"][-1]["update_id"]
+tg_api("getUpdates", {"offset": last_update_id + 1})
 
-# Tandai pesan sudah dibaca agar tidak diproses ulang
-tg_api("getUpdates", {"offset": update_id + 1})
+gaya_tersimpan = ""
+if os.path.exists(GAYA_FILE):
+    with open(GAYA_FILE, "r", encoding="utf-8") as f:
+        gaya_tersimpan = f.read().strip()
 
-if not text_cmd.startswith("/buatbuku"):
-    print("Bukan perintah /buatbuku.")
+kumpulan_media = []
+instruksi_ajar = None
+perintah_buku = None
+chat_id_aktif = None
+
+for item in updates["result"]:
+    msg = item.get("message", {})
+    cid = msg.get("chat", {}).get("id")
+    teks = (msg.get("text", "") or msg.get("caption", "")).strip()
+    fotos = msg.get("photo", [])
+    dokumen = msg.get("document", {})
+
+    if fotos:
+        chat_id_aktif = cid
+        b64 = download_tg_file(fotos[-1]["file_id"])
+        kumpulan_media.append({"mime_type": "image/jpeg", "data": b64})
+
+    if dokumen and dokumen.get("mime_type") == "application/pdf":
+        chat_id_aktif = cid
+        b64 = download_tg_file(dokumen["file_id"])
+        kumpulan_media.append({"mime_type": "application/pdf", "data": b64})
+
+    if teks.startswith("/ajar"):
+        chat_id_aktif = cid
+        instruksi_ajar = teks.replace("/ajar", "").strip() or "pelajari gambar dan PDF yang saya berikan untuk referensi"
+    elif teks.startswith("/buatbuku"):
+        chat_id_aktif = cid
+        perintah_buku = teks.replace("/buatbuku", "").strip() or "cute little bunny rainbow adventure"
+
+if instruksi_ajar:
+    parts = [{"text": f"Analisis semua dokumen PDF dan gambar referensi yang diberikan pengguna untuk buku mewarnai anak dan sampul buku. Instruksi pengguna: {instruksi_ajar}. Ekstrak pola visual dari referensi tersebut menjadi panduan prompt bahasa Inggris yang sangat detail (ketebalan garis outline hitam, gaya mata & ekspresi kawaii, proporsi kepala dan tubuh karakter, kesederhanaan detail latar belakang agar mudah diwarnai anak, serta gaya sampul berwarna). Gabungkan dengan aturan lama ini jika relevan: {gaya_tersimpan}. Hasilkan HANYA paragraf deskripsi gaya visual dan aturan penulisan (maksimal 130 kata) tanpa basa-basi."}]
+
+    for media in kumpulan_media:
+        parts.append({"inline_data": media})
+
+    gaya_tersimpan = call_gemini(parts, is_json=False).strip()
+    with open(GAYA_FILE, "w", encoding="utf-8") as f:
+        f.write(gaya_tersimpan)
+
+    tg_api("sendMessage", {
+        "chat_id": chat_id_aktif,
+        "text": f"🧠 *Bot Selesai Mempelajari {len(kumpulan_media)} File Referensi (PDF/Gambar)!*\n\n*DNA Gaya Visual Tersimpan:*\n_{gaya_tersimpan}_\n\nSekarang ketik `/buatbuku [tema]` untuk mulai membuat buku dengan gaya ini.",
+        "parse_mode": "Markdown"
+    })
+
+if not perintah_buku:
+    print("Selesai memproses / tidak ada perintah /buatbuku.")
     exit(0)
 
-tema = text_cmd.replace("/buatbuku", "").strip() or "cute little bunny rainbow adventure"
 tg_api("sendMessage", {
-    "chat_id": chat_id,
-    "text": f"⏳ Tim 4 Agen AI mulai memproduksi buku KDP tema:\n*{tema}*\n\nEstimasi selesai ±2-3 menit...",
+    "chat_id": chat_id_aktif,
+    "text": f"⏳ Tim 4 Agen AI mulai memproduksi buku KDP tema:\n*{perintah_buku}*\n\nMenggunakan DNA gaya referensi Anda. Tunggu ±2 menit...",
     "parse_mode": "Markdown"
 })
 
-# 2. AGEN 1 & 2: RISET SEO KDP + NASKAH CERITA (GEMINI API)
-prompt_gemini = f"""
-Kamu adalah tim Pakar SEO Amazon KDP dan Penulis Buku Mewarnai Anak usia 4-8 tahun.
-Buatkan konsep lengkap buku mewarnai anak berdasarkan tema: "{tema}".
+prompt_gemini = f"""Kamu adalah tim Pakar SEO Amazon KDP dan Penulis Buku Mewarnai Anak usia 4-8 tahun.
+Patuhi DNA Gaya Visual & Aturan Wajib hasil pelatihan pengguna berikut: "{gaya_tersimpan}"
+Buatkan konsep lengkap buku mewarnai anak berdasarkan tema: "{perintah_buku}".
 Wajib hasilkan output HANYA berupa JSON valid tanpa markdown:
 {{
   "seo": {{
     "title": "Judul buku menarik dalam bahasa Inggris (maksimal 48 karakter)",
-    "subtitle": "Subjudul kaya kata kunci Amazon KDP (contoh: A Cute Coloring Storybook for Kids Ages 4-8)",
-    "description_html": "Deskripsi produk Amazon KDP format HTML (gunakan tag <b>, <p>, <ul>, <li>) yang persuasif",
+    "subtitle": "Subjudul kaya kata kunci Amazon KDP",
+    "description_html": "Deskripsi produk Amazon KDP format HTML (<b>, <p>, <ul>, <li>)",
     "backend_keywords": ["kw1", "kw2", "kw3", "kw4", "kw5", "kw6", "kw7"],
     "categories": ["Kategori KDP 1", "Kategori KDP 2"],
-    "back_cover_blurb": "Sinopsis singkat 3 kalimat menarik untuk sampul belakang"
+    "back_cover_blurb": "Sinopsis singkat 3 kalimat untuk sampul belakang"
   }},
-  "character_lock": "Deskripsi fisik karakter utama dalam bahasa Inggris yang sangat konsisten (contoh: cute chubby baby bear wearing a buttoned raincoat and rain boots, big round sparkling eyes, simple kawaii design)",
+  "character_lock": "Deskripsi fisik karakter utama dalam bahasa Inggris yang konsisten sesuai gaya referensi",
   "cover_prompt": "Deskripsi adegan sampul depan ceria dalam bahasa Inggris (tanpa teks)",
   "pages": [
     {{
@@ -64,25 +120,16 @@ Wajib hasilkan output HANYA berupa JSON valid tanpa markdown:
     }}
   ]
 }}
-Pastikan array "pages" berisi TEPAT 11 objek (page_number 1 sampai 11).
-"""
+Pastikan array "pages" berisi TEPAT 11 objek (page_number 1 sampai 11)."""
 
-base_gem = "".join(["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-2.5-flash:generateContent?key="])
-gemini_url = f"{base_gem}{GEMINI_KEY}"
-req_body = {
-    "contents": [{"parts": [{"text": prompt_gemini}]}],
-    "generationConfig": {"responseMimeType": "application/json"}
-}
-res_gem = requests.post(gemini_url, json=req_body).json()
-book = json.loads(res_gem["candidates"][0]["content"]["parts"][0]["text"])
+book = json.loads(call_gemini([{"text": prompt_gemini}], is_json=True))
 
-# 3. AGEN 3: BUAT 12 GAMBAR MEWARNAI + 1 SAMPUL KONSISTEN (POLLINATIONS.AI)
 os.makedirs("aset", exist_ok=True)
 seed = random.randint(100000, 999999)
 char_lock = book["character_lock"]
-coloring_style = "cute kawaii children coloring book illustration, thick smooth uniform black outlines, pure solid white background, zero shading, no gray tones, no gradients, simple large shapes easy for kids to color, clean vector line art"
-cover_style = "cute kawaii children storybook cover illustration, vibrant pastel colors, soft painted meadow and sky background, character positioned in lower two-thirds leaving clean sky space at the top, cheerful expression, clean outlines, no text"
-
+dna_style = gaya_tersimpan if gaya_tersimpan else "cute kawaii children coloring book style, thick smooth black outlines"
+coloring_style = f"{dna_style}, children coloring book page, thick uniform black outlines, pure solid white background, zero shading, no gray tones, no gradients, clean vector line art"
+cover_style = f"{dna_style}, children storybook cover illustration, vibrant pastel colors, soft painted meadow and sky background, character in lower two-thirds leaving clean sky space at top, no text"
 def download_img(prompt, filename):
     encoded = urllib.parse.quote(prompt)
     base_img = "".join(["https://", "image.", "pollinations.ai", "/prompt/"])
@@ -105,7 +152,6 @@ img_paths.append(end_path)
 cover_img_path = "aset/cover.jpg"
 download_img(f"{char_lock}, {book['cover_prompt']}, {cover_style}", cover_img_path)
 
-# 4. AGEN 4: RAKIT PDF 24 HALAMAN (8.5x8.5 INCI) & SAMPUL KDP
 PAGE_SIZE = 8.5 * inch
 TEXT_COLOR = HexColor("#1E293B")
 PASTEL_COLORS = ["#DCEEFF", "#E2F8E9", "#ECE6FF", "#FFE8EE", "#FFF6D6"]
@@ -126,24 +172,20 @@ def draw_pastel_bg(c, color_hex):
 interior_pdf = "Interior_24_Halaman.pdf"
 c = canvas.Canvas(interior_pdf, pagesize=(PAGE_SIZE, PAGE_SIZE))
 
-# Hal 1: Judul Pastel
 draw_pastel_bg(c, "#DCEEFF")
 draw_centered_text(c, book['seo']['title'], 5.0 * inch, "Helvetica-Bold", 30, 22, 38)
 draw_centered_text(c, book['seo']['subtitle'], 3.5 * inch, "Helvetica", 18, 34, 24)
 c.showPage()
 
-# Hal 2: Kepemilikan
 draw_centered_text(c, "This book belongs to:", 5.0 * inch, "Helvetica-Bold", 20, 30, 26)
 c.setStrokeColor(TEXT_COLOR)
 c.setLineWidth(2)
 c.line(1.8 * inch, 4.1 * inch, 6.7 * inch, 4.1 * inch)
 c.showPage()
 
-# Hal 3: Gambar 1
 c.drawImage(img_paths[0], 0.65*inch, 0.65*inch, width=7.2*inch, height=7.2*inch, preserveAspectRatio=True)
 c.showPage()
 
-# Hal 4 - 23: Kiri Cerita Pastel, Kanan Gambar Mewarnai
 for i in range(10):
     draw_pastel_bg(c, PASTEL_COLORS[i % len(PASTEL_COLORS)])
     draw_centered_text(c, book['pages'][i]['story'], 4.25 * inch, "Helvetica-Bold", 21, 30, 32)
@@ -151,13 +193,11 @@ for i in range(10):
     c.drawImage(img_paths[i+1], 0.65*inch, 0.65*inch, width=7.2*inch, height=7.2*inch, preserveAspectRatio=True)
     c.showPage()
 
-# Hal 24: Penutup
 draw_pastel_bg(c, "#DCEEFF")
 draw_centered_text(c, book['pages'][10]['story'] + " The End.", 4.25 * inch, "Helvetica-Bold", 21, 30, 32)
 c.showPage()
 c.save()
 
-# Sampul Depan & Belakang KDP (17.31 x 8.75 inci)
 COVER_W, COVER_H = 17.31 * inch, 8.75 * inch
 cover_pdf = "Cover_Depan_Belakang.pdf"
 cc = canvas.Canvas(cover_pdf, pagesize=(COVER_W, COVER_H))
@@ -196,24 +236,11 @@ cc.drawImage(img_paths[0], 1.45*inch, 1.45*inch, width=2.4*inch, height=2.4*inch
 cc.drawImage(img_paths[5], 4.85*inch, 1.45*inch, width=2.4*inch, height=2.4*inch)
 cc.save()
 
-# 5. KIRIM HASIL LENGKAP KE TELEGRAM
 seo = book["seo"]
-pesan_seo = f"""✅ *BUKU KDP SELESAI!*
+pesan_seo = f"✅ *BUKU KDP SELESAI!*\n\n📌 *Title:* {seo['title']}\n📌 *Subtitle:* {seo['subtitle']}\n\n🔑 *7 Backend Keywords:*\n{', '.join(seo['backend_keywords'])}\n\n📂 *Categories:*\n{' | '.join(seo['categories'])}\n\n📝 *HTML Description:*\n`{seo['description_html']}`"
 
-📌 *Title:* {seo['title']}
-📌 *Subtitle:* {seo['subtitle']}
-
-🔑 *7 Backend Keywords:*
-{', '.join(seo['backend_keywords'])}
-
-📂 *Categories:*
-{' | '.join(seo['categories'])}
-
-📝 *HTML Description:*
-`{seo['description_html']}`"""
-
-tg_api("sendMessage", {"chat_id": chat_id, "text": pesan_seo, "parse_mode": "Markdown"})
+tg_api("sendMessage", {"chat_id": chat_id_aktif, "text": pesan_seo, "parse_mode": "Markdown"})
 with open(interior_pdf, "rb") as f1:
-    tg_api("sendDocument", {"chat_id": chat_id, "caption": "📖 Interior 24 Halaman (8.5 x 8.5 inci)"}, {"document": f1})
+    tg_api("sendDocument", {"chat_id": chat_id_aktif, "caption": "📖 Interior 24 Halaman (8.5 x 8.5 inci)"}, {"document": f1})
 with open(cover_pdf, "rb") as f2:
-    tg_api("sendDocument", {"chat_id": chat_id, "caption": "🎨 Cover Depan & Belakang (Siap Upload KDP)"}, {"document": f2})
+    tg_api("sendDocument", {"chat_id": chat_id_aktif, "caption": "🎨 Cover Depan & Belakang (Siap Upload KDP)"}, {"document": f2})
