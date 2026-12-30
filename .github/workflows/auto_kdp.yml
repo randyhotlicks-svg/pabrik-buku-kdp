@@ -17,6 +17,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python pabrik_buku.py
       - name: Simpan Ingatan Bot ke GitHub
         run: |
@@ -27,3 +28,4 @@ jobs:
             git commit -m "Update ingatan gaya visual bot" || true
             git push || true
           fi
+
