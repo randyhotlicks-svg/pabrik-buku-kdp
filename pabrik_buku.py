@@ -1,4 +1,5 @@
 import os, json, time, random, textwrap, base64, urllib.parse, requests
+from PIL import Image, ImageDraw
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from reportlab.lib.colors import white, HexColor
@@ -100,7 +101,7 @@ if not perintah_buku:
 
 tg_api("sendMessage", {
     "chat_id": chat_id_aktif,
-    "text": f"⏳ Tim 4 Agen AI mulai memproduksi buku KDP tema:\n{perintah_buku}\n\nMenggunakan DNA gaya referensi Anda. Tunggu ±2 menit..."
+    "text": f"⏳ Tim 4 Agen AI mulai memproduksi buku KDP tema:\n{perintah_buku}\n\nMenggunakan DNA gaya referensi Anda. Tunggu ±2-3 menit..."
 })
 
 prompt_gemini = f"""Kamu adalah tim Pakar SEO Amazon KDP dan Penulis Buku Mewarnai Anak usia 4-8 tahun.
@@ -139,11 +140,23 @@ cover_style = f"{dna_style}, children storybook cover illustration, vibrant past
 def download_img(prompt, filename):
     encoded = urllib.parse.quote(prompt)
     base_img = "".join(["https://", "image.", "pollinations.ai", "/prompt/"])
-    url = f"{base_img}{encoded}?width=1024&height=1024&seed={seed}&nologo=true&model=flux"
-    img_data = requests.get(url, timeout=60).content
-    with open(filename, "wb") as f:
-        f.write(img_data)
-    time.sleep(3)
+    for coba in range(3):
+        try:
+            url = f"{base_img}{encoded}?width=1024&height=1024&seed={seed + coba}&nologo=true&model=flux"
+            res = requests.get(url, timeout=60)
+            if res.status_code == 200 and "image" in res.headers.get("Content-Type", ""):
+                with open(filename, "wb") as f:
+                    f.write(res.content)
+                Image.open(filename).verify()
+                time.sleep(5)
+                return
+        except Exception as e:
+            print(f"Retry {coba+1} untuk {filename}: {e}")
+        time.sleep(8)
+    img = Image.new("RGB", (1024, 1024), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([60, 60, 964, 964], radius=40, outline="black", width=8)
+    img.save(filename, "JPEG")
 
 img_paths = []
 for i in range(11):
