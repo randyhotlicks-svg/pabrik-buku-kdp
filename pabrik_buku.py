@@ -1,5 +1,5 @@
 import os, json, time, random, textwrap, base64, urllib.parse, requests
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from reportlab.lib.colors import black, white, HexColor
@@ -131,7 +131,7 @@ res_awal = tg_api("sendMessage", {
 status_msg_id = res_awal["result"]["message_id"]
 update_kantor_3d(1, 10, perintah_buku, "Orion meriset kata kunci & judul Amazon KDP...")
 
-prompt_gemini = f"""Kamu adalah tim Pakar SEO Amazon KDP dan Penulis Buku Mewarnai Anak usia 4-8 tahun.
+prompt_gemini = f"""Kamu adalah tim Pakar SEO Amazon KDP dan Penulis Buku Mewarnai Anak usia 3-7 tahun.
 Buatkan konsep buku mewarnai anak berdasarkan tema: "{perintah_buku}".
 Wajib hasilkan output HANYA berupa JSON valid tanpa markdown:
 {{
@@ -143,32 +143,34 @@ Wajib hasilkan output HANYA berupa JSON valid tanpa markdown:
     "categories": ["Kategori KDP 1", "Kategori KDP 2"],
     "back_cover_blurb": "Sinopsis singkat 3 kalimat untuk sampul belakang"
   }},
-  "character_lock": "Deskripsi karakter utama kawaii dalam bahasa Inggris (cute chibi cartoon animal with big glossy eyes, smiling face, wearing simple cute outfit/hat, NO color names)",
-  "cover_prompt": "Deskripsi adegan sampul depan ceria dalam bahasa Inggris (2D flat vector illustration, vibrant colors, no text)",
+  "character_lock": "Deskripsi karakter utama kawaii dalam bahasa Inggris (cute chibi cartoon animal with big cute eyes, smiling face, wearing simple cute outfit/hat, white fur/skin, NO dark colors)",
+  "cover_prompt": "Deskripsi adegan sampul depan ceria dalam bahasa Inggris (2D flat vector illustration, vibrant pastel colors, no text)",
   "pages": [
     {{
       "page_number": 1,
       "story": "Cerita bahasa Inggris singkat maksimal 18 kata.",
-      "image_prompt": "Deskripsi adegan sederhana halaman 1 dengan 2-3 objek besar mudah diwarnai (tanpa menyebut warna, tanpa teks, tanpa bingkai)"
+      "image_prompt": "Deskripsi adegan visual yang 100% menggambarkan persis kalimat story di atas, dengan aksi karakter dan 2 benda besar yang disebutkan di cerita (tanpa menyebut warna, tanpa teks)"
     }}
   ]
 }}
-Pastikan array "pages" berisi TEPAT 11 objek (page_number 1 sampai 11) dan setiap "story" maksimal 18 kata."""
+ATURAN WAJIB:
+1. Array "pages" HARUS berisi TEPAT 12 objek (page_number 1 sampai 12).
+2. Setiap "image_prompt" WAJIB menggambarkan adegan dan benda yang sama persis dengan kalimat "story" pada nomor halaman tersebut."""
 
-update_animasi(chat_id_aktif, status_msg_id, 2, 25, "✍️", "Agen 2 (Nova): Penulis Cerita", perintah_buku, "Nova menulis 11 adegan cerita & mengunci karakter...")
+update_animasi(chat_id_aktif, status_msg_id, 2, 25, "✍️", "Agen 2 (Nova): Penulis Cerita Anak", perintah_buku, "Nova menulis 12 adegan cerita & menyelaraskan tiap gambar...")
 book = json.loads(call_gemini([{"text": prompt_gemini}], is_json=True))
 
 os.makedirs("aset", exist_ok=True)
 seed = random.randint(100000, 999999)
 char_lock = book["character_lock"]
-coloring_style = "bold and easy children coloring book page, cute chibi kawaii cartoon style, thick uniform bold black outlines, large simple shapes easy for toddlers to color, minimalist background with few big elements, pure white background, black and white line art ONLY, zero shading, no gray, no hatching, no gradients, no border frame"
+coloring_style = "toddler coloring book page, black and white line art ONLY, uncolored, thick bold black monoline outlines on pure white background, cute kawaii chibi cartoon style, large empty white spaces inside character and objects for kids to color, very simple minimal background with 2 large objects, NO gray, NO shading, NO dark fill, NO gradients"
 cover_style = "cute chibi kawaii children storybook cover illustration, thick clean black outlines, vibrant flat pastel colors, cheerful sunny background, character in lower two-thirds leaving clean sky space at top, no text"
 def download_img(prompt, filename, is_coloring=True):
     encoded = urllib.parse.quote(prompt)
     base_img = "".join(["https://", "image.", "pollinations.ai", "/prompt/"])
     for coba in range(3):
         try:
-            url = f"{base_img}{encoded}?width=1024&height=1088&seed={seed + coba}&nologo=true&model=flux"
+            url = f"{base_img}{encoded}?width=1024&height=1152&seed={seed + coba}&nologo=true&model=flux"
             res = requests.get(url, timeout=60)
             if res.status_code == 200 and "image" in res.headers.get("Content-Type", ""):
                 raw_path = filename + "_raw.jpg"
@@ -178,8 +180,15 @@ def download_img(prompt, filename, is_coloring=True):
                 im = im.crop((0, 0, 1024, 1024))
                 if is_coloring:
                     gray = ImageOps.grayscale(im)
-                    bw = gray.point(lambda x: 0 if x < 180 else 255, '1').convert("RGB")
-                    bw.save(filename, "JPEG", quality=95)
+                    hist = gray.histogram()
+                    dark_pixels = sum(hist[:100])
+                    if dark_pixels > (1024 * 1024 * 0.4):
+                        gray = ImageOps.invert(gray)
+                    contrasted = ImageOps.autocontrast(gray, cutoff=2)
+                    clean_bw = contrasted.point(lambda x: 0 if x < 115 else 255, 'L').convert("RGB")
+                    draw = ImageDraw.Draw(clean_bw)
+                    draw.rectangle([680, 920, 1024, 1024], fill="white")
+                    clean_bw.save(filename, "JPEG", quality=95)
                 else:
                     im.save(filename, "JPEG", quality=95)
                 time.sleep(5)
@@ -191,24 +200,20 @@ def download_img(prompt, filename, is_coloring=True):
     img.save(filename, "JPEG")
 
 img_paths = []
-for i in range(11):
-    persen_now = 30 + int((i / 12) * 55)
+total_hal = len(book["pages"])
+for i in range(total_hal):
+    persen_now = 30 + int((i / total_hal) * 55)
     if i % 3 == 0:
-        update_animasi(chat_id_aktif, status_msg_id, 3, persen_now, "🎨", "Agen 3 (Aura): Art Studio", perintah_buku, f"Aura menggambar ilustrasi hitam-putih {i+1} dari 12...")
+        update_animasi(chat_id_aktif, status_msg_id, 3, persen_now, "🎨", "Agen 3 (Aura): Art Studio", perintah_buku, f"Aura menggambar adegan cerita {i+1} dari {total_hal}...")
     path = f"aset/col_{i}.jpg"
     download_img(f"{coloring_style}, {char_lock}, {book['pages'][i]['image_prompt']}", path, is_coloring=True)
     img_paths.append(path)
-
-update_animasi(chat_id_aktif, status_msg_id, 3, 82, "🎨", "Agen 3 (Aura): Art Studio", perintah_buku, "Aura menggambar ilustrasi penutup halaman 12...")
-end_path = "aset/col_11.jpg"
-download_img(f"{coloring_style}, {char_lock} waving goodbye happily under big cute sun and puffy clouds", end_path, is_coloring=True)
-img_paths.append(end_path)
 
 update_animasi(chat_id_aktif, status_msg_id, 3, 88, "🖼️", "Agen 3 (Aura): Cover Artist", perintah_buku, "Aura melukis sampul depan penuh warna cerah...")
 cover_img_path = "aset/cover.jpg"
 download_img(f"{cover_style}, {char_lock}, {book['cover_prompt']}", cover_img_path, is_coloring=False)
 
-update_animasi(chat_id_aktif, status_msg_id, 4, 95, "📐", "Agen 4 (Mika): Layout Desk", perintah_buku, "Mika merakit 24 halaman berbingkai & cover KDP...")
+update_animasi(chat_id_aktif, status_msg_id, 4, 95, "📐", "Agen 4 (Mika): Layout Desk", perintah_buku, "Mika menyusun pasangan cerita & gambar 24 halaman...")
 
 PAGE_SIZE = 8.5 * inch
 TEXT_COLOR = HexColor("#1E293B")
@@ -232,31 +237,25 @@ interior_pdf = "Interior_24_Halaman.pdf"
 c = canvas.Canvas(interior_pdf, pagesize=(PAGE_SIZE, PAGE_SIZE))
 
 draw_rounded_frame(c)
-draw_centered_text(c, book['seo']['title'], 5.0 * inch, "Helvetica-Bold", 28, 24, 36)
-draw_centered_text(c, book['seo']['subtitle'], 3.5 * inch, "Helvetica", 17, 36, 24)
-c.showPage()
-
-draw_rounded_frame(c)
-draw_centered_text(c, "This book belongs to:", 5.0 * inch, "Helvetica-Bold", 20, 30, 26)
+draw_centered_text(c, book['seo']['title'], 5.7 * inch, "Helvetica-Bold", 28, 24, 36)
+draw_centered_text(c, book['seo']['subtitle'], 4.3 * inch, "Helvetica", 16, 36, 22)
+draw_centered_text(c, "This book belongs to:", 2.6 * inch, "Helvetica-Bold", 16, 30, 22)
 c.setStrokeColor(black)
 c.setLineWidth(2)
-c.line(1.8 * inch, 4.1 * inch, 6.7 * inch, 4.1 * inch)
+c.line(2.2 * inch, 1.9 * inch, 6.3 * inch, 1.9 * inch)
 c.showPage()
 
-draw_rounded_frame(c)
-c.drawImage(img_paths[0], 0.85*inch, 0.85*inch, width=6.8*inch, height=6.8*inch, preserveAspectRatio=True)
-c.showPage()
-
-for i in range(10):
+for i in range(11):
     draw_rounded_frame(c)
     draw_centered_text(c, book['pages'][i]['story'], 4.25 * inch, "Helvetica-Bold", 19, 34, 28)
     c.showPage()
     draw_rounded_frame(c)
-    c.drawImage(img_paths[i+1], 0.85*inch, 0.85*inch, width=6.8*inch, height=6.8*inch, preserveAspectRatio=True)
+    c.drawImage(img_paths[i], 0.85*inch, 0.85*inch, width=6.8*inch, height=6.8*inch, preserveAspectRatio=True)
     c.showPage()
 
 draw_rounded_frame(c)
-draw_centered_text(c, book['pages'][10]['story'] + " The End.", 4.35 * inch, "Helvetica-Bold", 18, 34, 26)
+penutup_teks = book['pages'][11]['story'] if len(book['pages']) > 11 else "What a wonderful adventure!"
+draw_centered_text(c, penutup_teks + "\n\nThe End.", 4.35 * inch, "Helvetica-Bold", 18, 34, 26)
 c.showPage()
 c.save()
 
