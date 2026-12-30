@@ -26,7 +26,7 @@ def download_tg_file(file_id):
     return base64.b64encode(requests.get(dl_url).content).decode("utf-8")
 
 def call_gemini(parts, is_json=False):
-    base_gem = "".join(["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-2.5-flash:generateContent?key="])
+    base_gem = "".join(["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-3.5-flash-lite:generateContent?key="])
     url = f"{base_gem}{GEMINI_KEY}"
     body = {"contents": [{"parts": parts}]}
     if is_json:
