@@ -1,8 +1,8 @@
 import os, json, time, random, textwrap, base64, urllib.parse, requests
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
-from reportlab.lib.colors import white, HexColor
+from reportlab.lib.colors import black, white, HexColor
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 TG_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
@@ -17,8 +17,14 @@ def tg_api(method, data=None, files=None):
         res = requests.post(url, data=data, files=files).json()
     else:
         res = requests.post(url, json=data).json()
-    print(f"TG {method}:", res.get("ok"), res.get("description", ""))
+    print(f"TG {method}:", res.get("ok"), res.get("description", ""), flush=True)
     return res
+
+def update_animasi(chat_id, msg_id, persen, ikon_agen, nama_agen, tugas):
+    isi = int(persen / 10)
+    bar = "▓" * isi + "░" * (10 - isi)
+    teks = f"⚙️ PABRIK BUKU KDP BERJALAN\n[{bar}] {persen}%\n\n{ikon_agen} {nama_agen}\n└ {tugas}"
+    tg_api("editMessageText", {"chat_id": chat_id, "message_id": msg_id, "text": teks})
 
 def download_tg_file(file_id):
     file_info = tg_api("getFile", {"file_id": file_id})
@@ -34,13 +40,13 @@ def call_gemini(parts, is_json=False):
         body["generationConfig"] = {"responseMimeType": "application/json"}
     res = requests.post(url, json=body).json()
     if "candidates" not in res:
-        print("Error Gemini:", res)
+        print("Error Gemini:", res, flush=True)
         exit(1)
     return res["candidates"][0]["content"]["parts"][0]["text"]
 
 updates = tg_api("getUpdates")
 if not updates.get("result"):
-    print("Tidak ada pesan baru.")
+    print("Tidak ada pesan baru.", flush=True)
     exit(0)
 
 last_update_id = updates["result"][-1]["update_id"]
@@ -78,10 +84,10 @@ for item in updates["result"]:
         instruksi_ajar = teks.replace("/ajar", "").strip() or "pelajari gambar dan PDF yang saya berikan untuk referensi"
     elif teks.startswith("/buatbuku"):
         chat_id_aktif = cid
-        perintah_buku = teks.replace("/buatbuku", "").strip() or "cute little bunny rainbow adventure"
+        perintah_buku = teks.replace("/buatbuku", "").strip() or "cute little bunny beach adventure"
 
 if instruksi_ajar:
-    parts = [{"text": f"Analisis semua dokumen PDF dan gambar referensi yang diberikan pengguna untuk buku mewarnai anak dan sampul buku. Instruksi pengguna: {instruksi_ajar}. Ekstrak pola visual dari referensi tersebut menjadi panduan prompt bahasa Inggris yang sangat detail (ketebalan garis outline hitam, gaya mata & ekspresi kawaii, proporsi kepala dan tubuh karakter, kesederhanaan detail latar belakang agar mudah diwarnai anak, serta gaya sampul berwarna). Gabungkan dengan aturan lama ini jika relevan: {gaya_tersimpan}. Hasilkan HANYA paragraf deskripsi gaya visual dan aturan penulisan (maksimal 130 kata) tanpa basa-basi."}]
+    parts = [{"text": f"Analisis referensi gambar/PDF untuk buku mewarnai anak. Instruksi: {instruksi_ajar}. Ekstrak HANYA gaya garis dan proporsi karakter (chibi kawaii cartoon animal, big sparkling eyes, thick bold uniform black monoline outlines, simple large objects, minimal background, no shading) TANPA menyebut warna/3D. Gabungkan dengan: {gaya_tersimpan}. Hasilkan HANYA 1 paragraf bahasa Inggris maksimal 70 kata."}]
 
     for media in kumpulan_media:
         parts.append({"inline_data": media})
@@ -92,90 +98,107 @@ if instruksi_ajar:
 
     tg_api("sendMessage", {
         "chat_id": chat_id_aktif,
-        "text": f"🧠 Bot Selesai Mempelajari {len(kumpulan_media)} File Referensi (PDF/Gambar)!\n\nDNA Gaya Visual Tersimpan:\n{gaya_tersimpan}\n\nSekarang ketik /buatbuku [tema] untuk mulai membuat buku dengan gaya ini."
+        "text": f"🧠 Bot Selesai Mempelajari {len(kumpulan_media)} Referensi!\n\nDNA Gaya Garis Tersimpan:\n{gaya_tersimpan}\n\nKetik /buatbuku [tema] untuk mulai membuat buku."
     })
 
 if not perintah_buku:
-    print("Selesai memproses / tidak ada perintah /buatbuku.")
+    print("Selesai memproses / tidak ada perintah /buatbuku.", flush=True)
     exit(0)
 
-tg_api("sendMessage", {
+res_awal = tg_api("sendMessage", {
     "chat_id": chat_id_aktif,
-    "text": f"⏳ Tim 4 Agen AI mulai memproduksi buku KDP tema:\n{perintah_buku}\n\nMenggunakan DNA gaya referensi Anda. Tunggu ±2-3 menit..."
+    "text": f"⚙️ PABRIK BUKU KDP BERJALAN\n[▓░░░░░░░░░] 10%\n\n🧠 Agen 1: Pakar SEO Amazon KDP\n└ Meriset kata kunci & judul untuk tema: {perintah_buku}..."
 })
+status_msg_id = res_awal["result"]["message_id"]
 
 prompt_gemini = f"""Kamu adalah tim Pakar SEO Amazon KDP dan Penulis Buku Mewarnai Anak usia 4-8 tahun.
-Patuhi DNA Gaya Visual & Aturan Wajib hasil pelatihan pengguna berikut: "{gaya_tersimpan}"
-Buatkan konsep lengkap buku mewarnai anak berdasarkan tema: "{perintah_buku}".
+Buatkan konsep buku mewarnai anak berdasarkan tema: "{perintah_buku}".
 Wajib hasilkan output HANYA berupa JSON valid tanpa markdown:
 {{
   "seo": {{
-    "title": "Judul buku menarik dalam bahasa Inggris (maksimal 48 karakter)",
+    "title": "Judul buku menarik dalam bahasa Inggris (maksimal 45 karakter)",
     "subtitle": "Subjudul kaya kata kunci Amazon KDP",
     "description_html": "Deskripsi produk Amazon KDP format HTML (<b>, <p>, <ul>, <li>)",
     "backend_keywords": ["kw1", "kw2", "kw3", "kw4", "kw5", "kw6", "kw7"],
     "categories": ["Kategori KDP 1", "Kategori KDP 2"],
     "back_cover_blurb": "Sinopsis singkat 3 kalimat untuk sampul belakang"
   }},
-  "character_lock": "Deskripsi fisik karakter utama dalam bahasa Inggris yang konsisten sesuai gaya referensi",
-  "cover_prompt": "Deskripsi adegan sampul depan ceria dalam bahasa Inggris (tanpa teks)",
+  "character_lock": "Deskripsi karakter utama kawaii dalam bahasa Inggris (cute chibi cartoon animal with big glossy eyes, smiling face, wearing simple cute outfit/hat, NO color names)",
+  "cover_prompt": "Deskripsi adegan sampul depan ceria dalam bahasa Inggris (2D flat vector illustration, vibrant colors, no text)",
   "pages": [
     {{
       "page_number": 1,
-      "story": "Cerita bahasa Inggris singkat 2 kalimat.",
-      "image_prompt": "Deskripsi adegan halaman 1 dalam bahasa Inggris (tanpa teks)"
+      "story": "Cerita bahasa Inggris singkat maksimal 18 kata.",
+      "image_prompt": "Deskripsi adegan sederhana halaman 1 dengan 2-3 objek besar mudah diwarnai (tanpa menyebut warna, tanpa teks, tanpa bingkai)"
     }}
   ]
 }}
-Pastikan array "pages" berisi TEPAT 11 objek (page_number 1 sampai 11)."""
+Pastikan array "pages" berisi TEPAT 11 objek (page_number 1 sampai 11) dan setiap "story" maksimal 18 kata."""
 
+update_animasi(chat_id_aktif, status_msg_id, 25, "✍️", "Agen 2: Penulis Cerita Anak", "Menulis 11 adegan cerita singkat & mengunci karakter...")
 book = json.loads(call_gemini([{"text": prompt_gemini}], is_json=True))
 
 os.makedirs("aset", exist_ok=True)
 seed = random.randint(100000, 999999)
 char_lock = book["character_lock"]
-dna_style = gaya_tersimpan if gaya_tersimpan else "cute kawaii children coloring book style, thick smooth black outlines"
-coloring_style = f"{dna_style}, children coloring book page, thick uniform black outlines, pure solid white background, zero shading, no gray tones, no gradients, clean vector line art"
-cover_style = f"{dna_style}, children storybook cover illustration, vibrant pastel colors, soft painted meadow and sky background, character in lower two-thirds leaving clean sky space at top, no text"
-def download_img(prompt, filename):
+coloring_style = "bold and easy children coloring book page, cute chibi kawaii cartoon style, thick uniform bold black outlines, large simple shapes easy for toddlers to color, minimalist background with few big elements, pure white background, black and white line art ONLY, zero shading, no gray, no hatching, no gradients, no border frame"
+cover_style = "cute chibi kawaii children storybook cover illustration, thick clean black outlines, vibrant flat pastel colors, cheerful sunny background, character in lower two-thirds leaving clean sky space at top, no text"
+def download_img(prompt, filename, is_coloring=True):
     encoded = urllib.parse.quote(prompt)
     base_img = "".join(["https://", "image.", "pollinations.ai", "/prompt/"])
     for coba in range(3):
         try:
-            url = f"{base_img}{encoded}?width=1024&height=1024&seed={seed + coba}&nologo=true&model=flux"
+            url = f"{base_img}{encoded}?width=1024&height=1088&seed={seed + coba}&nologo=true&model=flux"
             res = requests.get(url, timeout=60)
             if res.status_code == 200 and "image" in res.headers.get("Content-Type", ""):
-                with open(filename, "wb") as f:
+                raw_path = filename + "_raw.jpg"
+                with open(raw_path, "wb") as f:
                     f.write(res.content)
-                Image.open(filename).verify()
+                im = Image.open(raw_path).convert("RGB")
+                im = im.crop((0, 0, 1024, 1024))
+                if is_coloring:
+                    gray = ImageOps.grayscale(im)
+                    bw = gray.point(lambda x: 0 if x < 180 else 255, '1').convert("RGB")
+                    bw.save(filename, "JPEG", quality=95)
+                else:
+                    im.save(filename, "JPEG", quality=95)
                 time.sleep(5)
                 return
         except Exception as e:
-            print(f"Retry {coba+1} untuk {filename}: {e}")
+            print(f"Retry {coba+1} untuk {filename}: {e}", flush=True)
         time.sleep(8)
     img = Image.new("RGB", (1024, 1024), "white")
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle([60, 60, 964, 964], radius=40, outline="black", width=8)
     img.save(filename, "JPEG")
 
 img_paths = []
 for i in range(11):
+    persen_now = 30 + int((i / 12) * 55)
+    update_animasi(chat_id_aktif, status_msg_id, persen_now, "🎨", "Agen 3: Ilustrator Mewarnai", f"Menggambar ilustrasi tebal hitam-putih {i+1} dari 12...")
     path = f"aset/col_{i}.jpg"
-    download_img(f"{char_lock}, {book['pages'][i]['image_prompt']}, {coloring_style}", path)
+    download_img(f"{coloring_style}, {char_lock}, {book['pages'][i]['image_prompt']}", path, is_coloring=True)
     img_paths.append(path)
 
+update_animasi(chat_id_aktif, status_msg_id, 82, "🎨", "Agen 3: Ilustrator Mewarnai", "Menggambar ilustrasi penutup halaman 12 dari 12...")
 end_path = "aset/col_11.jpg"
-download_img(f"{char_lock} waving goodbye happily under crescent moon and cute stars, {coloring_style}", end_path)
+download_img(f"{coloring_style}, {char_lock} waving goodbye happily under big cute sun and puffy clouds", end_path, is_coloring=True)
 img_paths.append(end_path)
 
+update_animasi(chat_id_aktif, status_msg_id, 88, "🖼️", "Agen 3: Desainer Sampul", "Melukis sampul depan penuh warna cerah...")
 cover_img_path = "aset/cover.jpg"
-download_img(f"{char_lock}, {book['cover_prompt']}, {cover_style}", cover_img_path)
+download_img(f"{cover_style}, {char_lock}, {book['cover_prompt']}", cover_img_path, is_coloring=False)
+
+update_animasi(chat_id_aktif, status_msg_id, 95, "📐", "Agen 4: Layout & QC PDF", "Merakit 24 halaman berbingkai & cover siap upload KDP...")
 
 PAGE_SIZE = 8.5 * inch
 TEXT_COLOR = HexColor("#1E293B")
-PASTEL_COLORS = ["#DCEEFF", "#E2F8E9", "#ECE6FF", "#FFE8EE", "#FFF6D6"]
 
-def draw_centered_text(c, text, y_center, font_name="Helvetica-Bold", font_size=20, max_chars=32, leading=30):
+def draw_rounded_frame(c):
+    c.setStrokeColor(black)
+    c.setLineWidth(3.5)
+    margin = 0.55 * inch
+    c.roundRect(margin, margin, PAGE_SIZE - 2*margin, PAGE_SIZE - 2*margin, 28, stroke=1, fill=0)
+
+def draw_centered_text(c, text, y_center, font_name="Helvetica-Bold", font_size=19, max_chars=34, leading=28):
     c.setFont(font_name, font_size)
     c.setFillColor(TEXT_COLOR)
     lines = textwrap.wrap(text, width=max_chars)
@@ -184,36 +207,40 @@ def draw_centered_text(c, text, y_center, font_name="Helvetica-Bold", font_size=
         c.drawCentredString(PAGE_SIZE / 2, y, line)
         y -= leading
 
-def draw_pastel_bg(c, color_hex):
-    c.setFillColor(HexColor(color_hex))
-    c.rect(0, 0, PAGE_SIZE, PAGE_SIZE, stroke=0, fill=1)
-
 interior_pdf = "Interior_24_Halaman.pdf"
 c = canvas.Canvas(interior_pdf, pagesize=(PAGE_SIZE, PAGE_SIZE))
 
-draw_pastel_bg(c, "#DCEEFF")
-draw_centered_text(c, book['seo']['title'], 5.0 * inch, "Helvetica-Bold", 30, 22, 38)
-draw_centered_text(c, book['seo']['subtitle'], 3.5 * inch, "Helvetica", 18, 34, 24)
+# Hal 1: Halaman Judul Berbingkai
+draw_rounded_frame(c)
+draw_centered_text(c, book['seo']['title'], 5.0 * inch, "Helvetica-Bold", 28, 24, 36)
+draw_centered_text(c, book['seo']['subtitle'], 3.5 * inch, "Helvetica", 17, 36, 24)
 c.showPage()
 
+# Hal 2: Kepemilikan Berbingkai
+draw_rounded_frame(c)
 draw_centered_text(c, "This book belongs to:", 5.0 * inch, "Helvetica-Bold", 20, 30, 26)
-c.setStrokeColor(TEXT_COLOR)
+c.setStrokeColor(black)
 c.setLineWidth(2)
 c.line(1.8 * inch, 4.1 * inch, 6.7 * inch, 4.1 * inch)
 c.showPage()
 
-c.drawImage(img_paths[0], 0.65*inch, 0.65*inch, width=7.2*inch, height=7.2*inch, preserveAspectRatio=True)
+# Hal 3: Gambar Mewarnai 1
+draw_rounded_frame(c)
+c.drawImage(img_paths[0], 0.85*inch, 0.85*inch, width=6.8*inch, height=6.8*inch, preserveAspectRatio=True)
 c.showPage()
 
+# Hal 4 - 23: Kiri Cerita Berbingkai, Kanan Gambar Mewarnai Berbingkai
 for i in range(10):
-    draw_pastel_bg(c, PASTEL_COLORS[i % len(PASTEL_COLORS)])
-    draw_centered_text(c, book['pages'][i]['story'], 4.25 * inch, "Helvetica-Bold", 21, 30, 32)
+    draw_rounded_frame(c)
+    draw_centered_text(c, book['pages'][i]['story'], 4.25 * inch, "Helvetica-Bold", 19, 34, 28)
     c.showPage()
-    c.drawImage(img_paths[i+1], 0.65*inch, 0.65*inch, width=7.2*inch, height=7.2*inch, preserveAspectRatio=True)
+    draw_rounded_frame(c)
+    c.drawImage(img_paths[i+1], 0.85*inch, 0.85*inch, width=6.8*inch, height=6.8*inch, preserveAspectRatio=True)
     c.showPage()
 
-draw_pastel_bg(c, "#DCEEFF")
-draw_centered_text(c, book['pages'][10]['story'] + " The End.", 4.25 * inch, "Helvetica-Bold", 21, 30, 32)
+# Hal 24: Penutup Berbingkai
+draw_rounded_frame(c)
+draw_centered_text(c, book['pages'][10]['story'] + " The End.", 4.35 * inch, "Helvetica-Bold", 18, 34, 26)
 c.showPage()
 c.save()
 
@@ -254,6 +281,8 @@ cc.roundRect(4.7*inch, 1.3*inch, 2.7*inch, 2.7*inch, 15, stroke=0, fill=1)
 cc.drawImage(img_paths[0], 1.45*inch, 1.45*inch, width=2.4*inch, height=2.4*inch)
 cc.drawImage(img_paths[5], 4.85*inch, 1.45*inch, width=2.4*inch, height=2.4*inch)
 cc.save()
+
+update_animasi(chat_id_aktif, status_msg_id, 100, "✅", "Semua 4 Agen Selesai!", "Mengirim paket SEO & file PDF siap upload KDP...")
 
 seo = book["seo"]
 pesan_seo = f"✅ BUKU KDP SELESAI!\n\n📌 Title: {seo['title']}\n📌 Subtitle: {seo['subtitle']}\n\n🔑 7 Backend Keywords:\n{', '.join(seo['backend_keywords'])}\n\n📂 Categories:\n{' | '.join(seo['categories'])}\n\n📝 HTML Description:\n{seo['description_html']}"
